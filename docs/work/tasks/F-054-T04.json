@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "id": "F-054-T04",
+  "parent": "F-054",
+  "title": "Board: arrows meeting the same side point spread slightly apart; release",
+  "goal": "Several arrows into one side stay readable",
+  "status": "closed",
+  "acceptance": [
+    "Owner 2026-12-13 ~22:00 (via the coordinator): 'when Clay is working, I want to create a schema of the NERV ecosystem', on 🗿 Clay's board (Clay:F-002-T05)",
+    "Arrow ends that share a card side are spread evenly along that side (a fixed small gap, centred on the midpoint, ordered to avoid crossings where the other ends allow), recomputed on move and resize; one arrow still meets the midpoint",
+    "Unit tests on the spreading with invented boards; browser test and catalogue demo; CHANGELOG, style guide and a released minor version that 🗿 Clay adopts",
+    "2026-12-15, closed: released in MasonKit UI 0.34.0 (tag v0.34.0 on main 72a5e367, train #405 with release PR #401; release.yml run 49539932497 published @brajesh31-dev/masonkit-ui@0.34.0 with provenance after the npm-environment approval)"
+  ],
+  "dependsOn": [
+    "F-054-T03"
+  ],
+  "resources": [
+    "AGENTS.md"
+  ],
+  "capabilities": [
+    "bounded-edit"
+  ],
+  "privacy": "Neutral content only; no secrets, tokens or personal data in Git. Fixtures are invented.",
+  "validation": [
+    "The checks in AGENTS.md, \"Checks before you finish\"; CI"
+  ],
+  "escalation": [
+    "Material scope growth or effort increase goes to the owner before adoption"
+  ],
+  "effort": {
+    "size": "medium",
+    "estimate": "0 remaining",
+    "basis": "Estimated 2026-12-13 at agent speed. Not a measurement. Closed 2026-12-15.",
+    "reviewed": "2026-12-13",
+    "agentHours": 0
+  },
+  "category": "code",
+  "prs": [
+    {
+      "pr": 317,
+      "note": "recorded"
+    },
+    {
+      "pr": 328,
+      "note": "MasonKit UI queue batch 3"
+    },
+    {
+      "pr": 408,
+      "note": "closed on the v0.34.0 release"
+    }
+  ],
+  "areas": [
+    "library"
+  ]
+}

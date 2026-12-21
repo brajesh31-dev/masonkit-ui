@@ -1,0 +1,690 @@
+import { NgTemplateOutlet } from '@angular/common';
+import { Component, computed, input, output } from '@angular/core';
+import { BxBadge, type BadgeTone } from './badge';
+import { BxDisclosure } from './disclosure';
+import { BxIcon } from './icon';
+import { BxMeter, type MeterTone } from './meter';
+import { AREA_COLOR_TOKEN, BxStepCard, type StepCardItem } from './step-card';
+import type { WorkGraphAreaStyle } from './work-graph-layout';
+
+export const BATCH_BAND_STATUSES = ['running', 'waiting', 'done', 'blocked'] as const;
+export type BatchBandStatus = (typeof BATCH_BAND_STATUSES)[number];
+
+/** F-074-T01: an owner step's kind: a procedure to do (🧑‍🔧) or a decision (🤔). */
+export type OwnerKind = 'do' | 'decide';
+
+/** F-074-T01: the face each owner kind draws, beside its words. */
+export const OWNER_KIND_FACE: Readonly<Record<OwnerKind, string>> = { do: '🧑‍🔧', decide: '🤔' };
+
+/** One step of a batch, drawn as one cell when zoomed out. */
+export interface BatchBandStep {
+  readonly id: string;
+  readonly area?: WorkGraphAreaStyle | null;
+  readonly category?: WorkGraphAreaStyle | null;
+  /** A waiting step's cell is hatched. */
+  readonly waiting?: boolean;
+  /** F-033-T09: the step's state, drawn as one icon per step with its name in words. */
+  readonly state?: BatchBandStepState;
+  /**
+   * The owner's step: its icon is the owner's and its name says so. F-074-T01: a kind draws 🧑‍🔧 to do or 🤔 to
+   * decide with its words; `true` (older hosts) keeps the face icon.
+   */
+  readonly owner?: boolean | OwnerKind;
+  /** An agent step that waits on an owner step: a small "you" mark. */
+  readonly waitsOnOwner?: boolean;
+  /** The step as a full card, for the stacked look. */
+  readonly card?: StepCardItem;
+  /**
+   * F-033-T14: why a skipped step was skipped, in its tooltip and its name; F-033-T35: on a carried step, why it was
+   * skipped in the batch it came from, in its tick's name and title.
+   */
+  readonly reason?: string;
+  /** F-033-T14: the earlier batch a carried step came from. */
+  readonly carriedFrom?: BatchBandLink;
+  /** F-033-T14: the later batch a skipped step was carried to. */
+  readonly carriedTo?: BatchBandLink;
+  /**
+   * F-033-T47: a detail in the host's words, such as "PR #18: checks 9/14", at the end of the tick's name and title,
+   * after its state, reason and carry.
+   */
+  readonly detail?: string;
+}
+
+/** F-033-T14: another batch a step moved from or to: its id and its label. */
+export interface BatchBandLink {
+  readonly id: string;
+  readonly label: string;
+}
+
+export const BATCH_BAND_STEP_STATES = ['done', 'running', 'todo', 'skipped'] as const;
+export type BatchBandStepState = (typeof BATCH_BAND_STEP_STATES)[number];
+
+/** The band's step words (F-033-T09), English by default. */
+export interface BatchBandLabels {
+  /** Names the list of step icons. */
+  readonly steps: string;
+  readonly done: string;
+  readonly running: string;
+  readonly todo: string;
+  /** Said after an owner step's state. */
+  readonly owner: string;
+  /** F-074-T01: said after the state of an owner step to do, and of one to decide. */
+  readonly ownerDo: string;
+  readonly ownerDecide: string;
+  /** Said after the state of a step that waits on an owner step. */
+  readonly waitsOnOwner: string;
+  /** The small mark beside such a step's icon. */
+  readonly you: string;
+  /** F-033-T14: a skipped step's state. */
+  readonly skipped: string;
+  /** F-033-T14: the count, "2 skipped", and its "of" ("4 done, 2 skipped of 6"). */
+  readonly skippedCount: string;
+  readonly of: string;
+  /** F-033-T14: before the other batch's label in the tick's name, "carried from Q1·6" and "carried to Q1·8". */
+  readonly from: string;
+  readonly to: string;
+  /** F-033-T26: the open steps past `openCards`, "+ 2 more". */
+  readonly more: string;
+  /** F-033-T26: a queued stacked band folded to its count, "8 steps · 16 h". */
+  readonly stepCount: string;
+  /** F-033-T31: the band's Stack toggle (`stackable`), named with the band's label: "Stack B·7". */
+  readonly stack: string;
+  readonly hours: string;
+}
+
+const DEFAULT_LABELS: BatchBandLabels = {
+  steps: 'Steps',
+  done: 'done',
+  running: 'running',
+  todo: 'to do',
+  owner: 'yours',
+  ownerDo: 'yours to do',
+  ownerDecide: 'yours to decide',
+  waitsOnOwner: 'waits on you',
+  you: 'you',
+  skipped: 'skipped',
+  skippedCount: 'skipped',
+  of: 'of',
+  from: 'carried from',
+  to: 'carried to',
+  more: 'more',
+  stepCount: 'steps',
+  stack: 'Stack',
+  hours: 'h',
+};
+
+// F-033-T24: as NERV's approved mock: ✓ done, a filled dot for the step now, an empty circle to do.
+const STEP_ICON: Record<Exclude<BatchBandStepState, 'skipped'>, string> = {
+  done: 'check',
+  running: 'dot',
+  todo: 'circle',
+};
+
+/** One batch: a queue's closed run of steps. */
+export interface BatchBandItem {
+  readonly id: string;
+  /** Queue and number, for example "Q1·7". */
+  readonly label: string;
+  readonly queue: string;
+  readonly done: number;
+  readonly total: number;
+  readonly hoursLeft: number;
+  readonly status: BatchBandStatus;
+  readonly steps: readonly BatchBandStep[];
+  /** F-033-T20: when it starts, in the host's words ("21:30"); bx-river's time rail shows it, F-033-T21 its head. */
+  readonly time?: string;
+  /** F-033-T21: one muted line of the host's words under the step icons ("F-181-T13 now · F-170-T16 ~00:40"). */
+  readonly note?: string;
+}
+
+const STATUS_TONE: Record<BatchBandStatus, BadgeTone & MeterTone> = {
+  running: 'accent',
+  waiting: 'warn',
+  done: 'ok',
+  blocked: 'danger',
+};
+
+/**
+ * One batch as a band (F-033-T01; NERV's batch river, layout A): its label and queue, a meter of steps done, the
+ * count and the hours left, and its status as a word on a toned badge. `genes` zooms it out to a strip of one cell per
+ * step, coloured by the step's area or category (`colourBy`), a waiting cell hatched. The band is one button: a click
+ * or Enter emits the batch. Every word is an input (English by default).
+ */
+@Component({
+  selector: 'bx-batch-band',
+  imports: [NgTemplateOutlet, BxBadge, BxDisclosure, BxIcon, BxMeter, BxStepCard],
+  host: {
+    '[attr.data-status]': 'batch().status',
+    '[attr.data-genes]': 'genes() || null',
+    '[attr.data-queued]': "queued() ? '' : null",
+  },
+  template: `
+    <div class="bx-bb-frame">
+    <div class="bx-bb-top">
+    <button
+      type="button"
+      class="bx-bb"
+      [attr.aria-label]="name()"
+      [attr.title]="name()"
+      (click)="open.emit(batch())"
+    >
+      <span class="bx-bb-head">
+        <span class="bx-bb-label">{{ batch().label }}&ngsp;</span>
+        @if (!genes() && showQueue()) {
+          <span class="bx-bb-queue">{{ batch().queue }}&ngsp;</span>
+        }
+        <bx-badge [tone]="tone()">{{ statusWord() }}</bx-badge>&ngsp;
+        @if (!genes()) {
+          <span class="bx-bb-meta">{{ metaText() }}</span>
+        }
+      </span>
+      @if (genes()) {
+        <span class="bx-bb-genes" aria-hidden="true">
+          @for (cell of cells(); track cell.id) {
+            <span
+              class="bx-bb-cell"
+              [style.--bx-bb-cell-bg]="cell.bg"
+              [attr.data-pattern]="cell.pattern"
+              [attr.data-waiting]="cell.waiting || null"
+            ></span>
+          }
+        </span>
+      } @else if (!stacked()) {
+        <!-- F-033-T30: a stacked band is its head and its cards, as NERV's mock (B·7): no meter. -->
+        <bx-meter
+          aria-hidden="true"
+          label=""
+          [value]="batch().done"
+          [max]="batch().total"
+          [tone]="tone()"
+        />
+      }
+    </button>
+    </div>
+    @if (icons().length) {
+      <ul class="bx-bb-steps" [attr.aria-label]="words().steps">
+        @for (i of icons(); track i.id) {
+          <li [attr.data-state]="i.state" [attr.data-owner]="i.owner ? '' : null">
+            <!-- B-074-T01, B-075-T01 (owner 2026-12-17): the tick is the link; its title and name say it all. -->
+            <button
+              type="button"
+              class="bx-bb-tick"
+              [attr.aria-label]="i.name"
+              [attr.title]="i.name"
+              (click)="stepOpen.emit(i.id)"
+            >
+              <span class="bx-bb-box">
+                @if (i.icon) {
+                  <bx-icon [name]="i.icon" />
+                } @else if (i.face) {
+                  <span class="bx-bb-glyph" aria-hidden="true">{{ i.face }}</span>
+                } @else {
+                  <span class="bx-bb-skip" aria-hidden="true">↷</span>
+                }
+              </span>
+            </button>
+            @if (i.waitsOnOwner) {
+              <span class="bx-bb-you" aria-hidden="true">{{ words().you }}</span>
+            }
+          </li>
+        }
+      </ul>
+    }
+    <!-- F-033-T45: a stacked band keeps its note with stackedNote, between the head and the cards. -->
+    @if (batch().note && !genes() && (!stacked() || stackedNote())) {
+      <p class="bx-bb-note" [attr.title]="batch().note">{{ batch().note }}</p>
+    }
+    @if (stacked() && !genes() && cards().length) {
+      <!-- F-033-T26: as NERV's mock: the done steps folded first, the next ones as cards, the rest folded. -->
+      <div class="bx-bb-stack">
+        @if (queued()) {
+          <bx-disclosure [markerEnd]="true" [summary]="queuedText()">
+            @for (s of cards(); track s.id) {
+              <ng-container *ngTemplateOutlet="cardTpl; context: { $implicit: s }" />
+            }
+          </bx-disclosure>
+        } @else {
+          @if (doneCards().length) {
+            <bx-disclosure [markerEnd]="true" [summary]="'✓ ' + doneCards().length + ' ' + words().done">
+              @for (s of doneCards(); track s.id) {
+                <ng-container *ngTemplateOutlet="cardTpl; context: { $implicit: s }" />
+              }
+            </bx-disclosure>
+          }
+          @for (s of shownCards(); track s.id) {
+            <ng-container *ngTemplateOutlet="cardTpl; context: { $implicit: s }" />
+          }
+          @if (moreCards().length) {
+            <bx-disclosure [markerEnd]="true" [summary]="'+ ' + moreCards().length + ' ' + words().more">
+              @for (s of moreCards(); track s.id) {
+                <ng-container *ngTemplateOutlet="cardTpl; context: { $implicit: s }" />
+              }
+            </bx-disclosure>
+          }
+        }
+      </div>
+    }
+    @if (stackable() && !genes() && cards().length) {
+      <!-- F-033-T31 (owner 2026-12-14): each band stacks or folds its own cards; the toggle
+           has its own row at the band's end, inside its padding, so it never covers a line or the edge. -->
+      <button
+        type="button"
+        class="bx-bb-stack-toggle"
+        [attr.aria-pressed]="stacked()"
+        [attr.aria-label]="words().stack + ' ' + batch().label"
+        [attr.title]="words().stack + ' ' + batch().label"
+        (click)="stackToggle.emit(batch().id)"
+      >
+        <bx-icon name="copy" />
+      </button>
+    }
+    </div>
+    <ng-template #cardTpl let-s>
+      <bx-step-card
+        size="row"
+        [twoLines]="true"
+        [wrapMeta]="wrapMeta()"
+        [item]="s.card"
+        [attr.title]="s.card.id + ' ' + s.card.title"
+        [style.--bx-sc-edge]="s.edge"
+        [attr.data-edge-pattern]="s.pattern"
+        [attr.data-now]="s.now ? '' : null"
+        (open)="stepOpen.emit($event)"
+      />
+    </ng-template>
+  `,
+  styles: `
+    :host {
+      display: block;
+      min-inline-size: 0;
+    }
+    .bx-bb-frame,
+    .bx-bb {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .bx-bb-frame {
+      display: grid;
+      border: var(--bx-line-width) solid var(--bx-border);
+      border-radius: var(--bx-radius);
+      background: var(--bx-surface);
+    }
+    /* F-033-T30: as NERV's mock, a running band and its step now's card are outlined in the accent. */
+    :host([data-status='running']) .bx-bb-frame {
+      border-color: var(--bx-accent);
+    }
+    bx-step-card[data-now] {
+      --bx-sc-border: var(--bx-accent);
+    }
+    :host([data-queued]) .bx-bb-frame {
+      border-style: dashed;
+      border-width: calc(var(--bx-line-width) * 2);
+    }
+    .bx-bb-top {
+      display: flex;
+      align-items: start;
+      min-inline-size: 0;
+    }
+    .bx-bb-top > .bx-bb {
+      flex: 1 1 0;
+      min-inline-size: 0;
+    }
+    /* F-033-T31: the Stack toggle on its own row at the band's end, inside its padding (owner 2026-12-14). */
+    .bx-bb-stack-toggle {
+      justify-self: end;
+      display: inline-grid;
+      place-items: center;
+      inline-size: 24px;
+      block-size: 24px;
+      margin: 0 var(--bx-space-2) var(--bx-space-2);
+      padding: 0;
+      border: var(--bx-line-width) solid var(--bx-control-border, var(--bx-border));
+      border-radius: var(--bx-radius-sm);
+      background: var(--bx-surface);
+      color: var(--bx-text-muted);
+      cursor: pointer;
+    }
+    .bx-bb-stack-toggle[aria-pressed='true'] {
+      border-color: var(--bx-accent);
+      color: var(--bx-accent);
+    }
+    .bx-bb-stack-toggle:focus-visible {
+      outline: var(--bx-focus-width, 2px) solid var(--bx-focus);
+      outline-offset: 2px;
+    }
+    .bx-bb {
+      display: grid;
+      gap: var(--bx-space-1);
+      inline-size: 100%;
+      box-sizing: border-box;
+      /* F-033-T30: the mock's tighter inset, so the one-line head fits a 240 px column. */
+      padding: var(--bx-space-2);
+      border: 0;
+      border-radius: var(--bx-radius);
+      background: transparent;
+      color: var(--bx-text);
+      font: inherit;
+      text-align: start;
+      cursor: pointer;
+    }
+    .bx-bb-frame:has(.bx-bb:hover) {
+      border-color: var(--bx-accent);
+    }
+    .bx-bb:focus-visible {
+      outline: var(--bx-focus-width, 2px) solid var(--bx-focus);
+      outline-offset: 2px;
+    }
+    :host([data-status='blocked']) .bx-bb-frame {
+      border: calc(var(--bx-line-width) * 3) dashed var(--bx-danger);
+    }
+    .bx-bb-head {
+      display: flex;
+      align-items: center;
+      gap: var(--bx-space-1);
+      white-space: nowrap;
+    }
+    .bx-bb-label {
+      font-weight: var(--bx-font-weight-bold);
+    }
+    .bx-bb-head > :not(.bx-bb-meta) {
+      flex: none;
+    }
+    .bx-bb-queue,
+    .bx-bb-meta,
+    .bx-bb-note {
+      min-inline-size: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      color: var(--bx-text-muted);
+      font-size: var(--bx-font-size-sm);
+    }
+    .bx-bb-note {
+      margin: 0;
+      padding: 0 var(--bx-space-2) var(--bx-space-2);
+      white-space: nowrap;
+    }
+    .bx-bb-steps {
+      display: flex;
+      /* B-075-T01: more ticks than fit go to a second row rather than overlap (bx-river's column fits ten). */
+      flex-wrap: wrap;
+      row-gap: var(--bx-space-1);
+      margin: 0;
+      padding: 0 calc(var(--bx-space-2) - 2px) var(--bx-space-2);
+      list-style: none;
+    }
+    .bx-bb-steps li {
+      position: relative;
+      display: inline-flex;
+      flex: none;
+      color: var(--bx-text-muted);
+    }
+    /*
+     * B-074-T01, B-075-T01 (owner 2026-12-17, "tick as link"): the tick is a button, a 24 px target (WCAG 2.5.8) with
+     * no gap between targets; the box it draws stays as NERV's approved mock (F-033-T24): 1.25 rem, so the 2 px either
+     * side is the gap between boxes, and ten ticks fit the river's column on one row.
+     */
+    .bx-bb-tick {
+      display: inline-grid;
+      flex: none;
+      place-items: center;
+      inline-size: 24px;
+      block-size: 24px;
+      margin: 0;
+      padding: 0;
+      border: 0;
+      border-radius: var(--bx-radius-sm);
+      background: transparent;
+      color: inherit;
+      font: inherit;
+      font-size: var(--bx-font-size-xs);
+      cursor: pointer;
+    }
+    .bx-bb-tick:focus-visible {
+      outline: var(--bx-focus-width) solid var(--bx-focus);
+      outline-offset: 0;
+    }
+    /* F-033-T24: each step in one equal box, one row, as NERV's approved mock. */
+    .bx-bb-box {
+      display: inline-grid;
+      place-items: center;
+      inline-size: 1.25rem;
+      block-size: 1.25rem;
+      box-sizing: border-box;
+      border: var(--bx-line-width) solid var(--bx-border);
+      border-radius: var(--bx-radius-sm);
+    }
+    .bx-bb-tick:hover .bx-bb-box {
+      border-color: var(--bx-accent);
+    }
+    /* F-033-T30 (owner 2026-12-14, "are the void ticks work in progress?"): as the mock, only done and the step now
+       sit in a frame; a step to do is a bare empty circle, so the three read apart at a glance. */
+    li[data-state='todo']:not([data-owner]) .bx-bb-tick:not(:hover) .bx-bb-box {
+      border-color: transparent;
+    }
+    li[data-state='done'] .bx-bb-box {
+      border-color: var(--bx-ok);
+      background: color-mix(in srgb, var(--bx-ok) 20%, var(--bx-surface));
+      color: var(--bx-text);
+    }
+    li[data-state='running'] .bx-bb-box {
+      border-color: var(--bx-accent);
+      box-shadow: 0 0 0 var(--bx-line-width) var(--bx-accent);
+      color: var(--bx-text);
+    }
+    li[data-owner] .bx-bb-box {
+      border-color: var(--bx-series-violet);
+      color: var(--bx-warn);
+    }
+    .bx-bb-skip {
+      font-weight: var(--bx-font-weight-bold);
+    }
+    .bx-bb-glyph {
+      line-height: 1;
+    }
+    .bx-bb-you {
+      position: absolute;
+      inset-block-start: calc(-1 * var(--bx-space-2));
+      inset-inline-end: calc(-1 * var(--bx-space-1));
+      padding: 0 2px;
+      border-radius: var(--bx-radius-sm);
+      background: var(--bx-series-violet);
+      color: var(--bx-on-status);
+      font-size: var(--bx-font-size-xs, 0.7em);
+      line-height: 1.2;
+    }
+    .bx-bb-stack {
+      display: grid;
+      gap: var(--bx-space-1);
+      padding: 0 var(--bx-space-2) var(--bx-space-2);
+      min-inline-size: 0;
+    }
+    .bx-bb-genes {
+      display: flex;
+      gap: 2px;
+    }
+    .bx-bb-cell {
+      flex: 1 1 0;
+      min-inline-size: 4px;
+      block-size: 12px;
+      border-radius: 2px;
+      background: var(--bx-bb-cell-bg, var(--bx-text-muted));
+    }
+    .bx-bb-cell[data-pattern='stripe'] {
+      background-image: repeating-linear-gradient(
+        0deg,
+        transparent 0 4px,
+        color-mix(in srgb, var(--bx-surface) 25%, transparent) 4px 6px
+      );
+    }
+    .bx-bb-cell[data-pattern='diag'] {
+      background-image: repeating-linear-gradient(
+        45deg,
+        transparent 0 4px,
+        color-mix(in srgb, var(--bx-surface) 25%, transparent) 4px 6px
+      );
+    }
+    .bx-bb-cell[data-waiting] {
+      background-image: repeating-linear-gradient(
+        -45deg,
+        transparent 0 2px,
+        var(--bx-surface) 2px 4px
+      );
+      outline: var(--bx-line-width) solid var(--bx-bb-cell-bg, var(--bx-text-muted));
+      outline-offset: -1px;
+    }
+  `,
+})
+export class BxBatchBand {
+  readonly batch = input.required<BatchBandItem>();
+  /** Zoomed out: a strip of one cell per step instead of the meter and the counts. */
+  readonly genes = input(false);
+  /** What a cell's colour says: the step's area (default) or its category. */
+  readonly colourBy = input<'area' | 'category'>('area');
+  readonly statusLabels = input<Partial<Record<BatchBandStatus, string>>>({});
+  readonly doneLabel = input('done');
+  readonly hoursLeftLabel = input('h left');
+  /** F-033-T09: a queued batch, drawn dashed. */
+  readonly queued = input(false);
+  /**
+   * F-033-T09: the steps as step cards (`BatchBandStep.card`) instead of the step icons; F-033-T26: the done ones
+   * folded first into "✓ N done", at most `openCards` open ones, the rest in "+ N more"; queued, all folded into
+   * "N steps · H h". F-033-T34: a stacked band whose steps have no cards (a past band) still draws the step icons.
+   */
+  readonly stacked = input(false);
+  /**
+   * F-033-T45 (owner 2026-12-19): a stacked band keeps its note line under the head, above the cards (still no meter),
+   * for a host that stacks by default. Off, a stacked band draws no note (F-033-T30).
+   */
+  readonly stackedNote = input(false);
+  /** B-077-T02: the stacked cards' second line wraps instead of being cut, so a long meta ends visible. */
+  readonly wrapMeta = input(false);
+  /** F-033-T26: how many open steps a stacked band shows as cards. */
+  readonly openCards = input(4);
+  /** F-033-T31: a Stack toggle beside the head, which emits `stackToggle`; the host changes `stacked`. */
+  readonly stackable = input(false);
+  /** The step words (F-033-T09). */
+  readonly labels = input<Partial<BatchBandLabels>>({});
+  /** F-033-T21: the queue's name in the head; off where a column head names it (bx-river). */
+  readonly showQueue = input(true);
+
+  readonly open = output<BatchBandItem>();
+  /** A stacked step card's id, or (B-075-T01) a step tick's: the host opens the step. */
+  readonly stepOpen = output<string>();
+  /** F-033-T31: the Stack toggle, with the batch's id. */
+  readonly stackToggle = output<string>();
+
+  protected readonly words = computed(() => ({ ...DEFAULT_LABELS, ...this.labels() }));
+  /**
+   * One icon per step once a step carries a state; none zoomed out to genes, nor stacked with step cards (F-033-T34:
+   * a stacked band whose steps have no cards, such as a past band, still draws them).
+   */
+  protected readonly icons = computed(() => {
+    const steps = this.batch().steps;
+    if (this.genes() || (this.stacked() && this.cards().length) || !steps.some((s) => s.state))
+      return [];
+    const w = this.words();
+    return steps.map((s) => {
+      const state = s.state ?? 'todo';
+      // F-033-T35: a carried step's reason is the earlier skip's, said as such.
+      const why =
+        s.carriedFrom && s.reason && state !== 'skipped' ? `${w.skipped}: ${s.reason}` : null;
+      const extra =
+        state === 'skipped'
+          ? (s.reason ?? null)
+          : (why ??
+            (s.owner === 'do'
+              ? w.ownerDo
+              : s.owner === 'decide'
+                ? w.ownerDecide
+                : s.owner
+                  ? w.owner
+                  : s.waitsOnOwner
+                    ? w.waitsOnOwner
+                    : null));
+      // B-075-T01: the carry goes in the tick's name: "carried from B·17" or "carried to A·21".
+      const carry = s.carriedFrom
+        ? `${w.from} ${s.carriedFrom.label}`
+        : s.carriedTo
+          ? `${w.to} ${s.carriedTo.label}`
+          : null;
+      return {
+        id: s.id,
+        state,
+        owner: !!s.owner,
+        waitsOnOwner: !s.owner && !!s.waitsOnOwner,
+        face:
+          state !== 'skipped' && state !== 'done' && typeof s.owner === 'string'
+            ? OWNER_KIND_FACE[s.owner]
+            : null,
+        icon:
+          state === 'skipped' || (state !== 'done' && typeof s.owner === 'string')
+            ? null
+            : s.owner && state !== 'done'
+              ? 'owner-check'
+              : STEP_ICON[state],
+        name: [`${s.id}: ${w[state]}`, extra, carry, s.detail].filter(Boolean).join(', '),
+      };
+    });
+  });
+  protected readonly cards = computed(() =>
+    this.batch()
+      .steps.filter((s) => s.card)
+      .map((s) => ({
+        id: s.id,
+        done: s.state === 'done',
+        now: s.state === 'running',
+        card: s.card!,
+        edge: s.category ? AREA_COLOR_TOKEN[s.category.colorSlot] : null,
+        pattern: s.category && s.category.pattern !== 'solid' ? s.category.pattern : null,
+      })),
+  );
+  private readonly undone = computed(() => this.cards().filter((c) => !c.done));
+  protected readonly shownCards = computed(() => this.undone().slice(0, this.openCards()));
+  protected readonly moreCards = computed(() => this.undone().slice(this.openCards()));
+  protected readonly doneCards = computed(() => this.cards().filter((c) => c.done));
+  protected readonly queuedText = computed(() => {
+    const w = this.words();
+    return `${this.batch().total} ${w.stepCount} · ${this.batch().hoursLeft} ${w.hours}`;
+  });
+
+  protected readonly tone = computed(() => STATUS_TONE[this.batch().status]);
+  protected readonly statusWord = computed(() => {
+    const s = this.batch().status;
+    return this.statusLabels()[s] ?? s;
+  });
+  /** F-033-T14: with skipped steps the count says them too: "4 done, 2 skipped of 6". */
+  protected readonly doneText = computed(() => {
+    const { done, total, steps } = this.batch();
+    const skipped = steps.filter((s) => s.state === 'skipped').length;
+    if (!skipped) return `${done}/${total} ${this.doneLabel()}`.trim();
+    const w = this.words();
+    return `${done} ${this.doneLabel()}, ${skipped} ${w.skippedCount} ${w.of} ${total}`;
+  });
+  /** F-033-T28: a done batch has nothing left, so it says no hours left. */
+  protected readonly hoursText = computed(() =>
+    this.batch().status === 'done' ? '' : `${this.batch().hoursLeft} ${this.hoursLeftLabel()}`,
+  );
+  /** F-033-T21: the head's words after the badge: "21:30 · 3/10 · 9 h left". */
+  protected readonly metaText = computed(() =>
+    [this.batch().time, this.doneText(), this.hoursText()].filter(Boolean).join(' · '),
+  );
+  // B-013: the name starts with the words the band shows, in their order (zoomed out, or with `showQueue` off, the
+  // queue is not shown, so it comes last or follows the status), so it contains the visible text.
+  protected readonly name = computed(() => {
+    const { label, queue, time } = this.batch();
+    const counts = [this.doneText(), this.hoursText()].filter(Boolean);
+    if (this.genes()) return [label, this.statusWord(), queue, ...counts].join(', ');
+    const words = [this.statusWord(), ...(time ? [time] : []), ...counts];
+    return (this.showQueue() ? [label, queue, ...words] : [label, ...words, queue]).join(', ');
+  });
+  protected readonly cells = computed(() =>
+    this.batch().steps.map((s) => {
+      const style = this.colourBy() === 'category' ? s.category : s.area;
+      return {
+        id: s.id,
+        bg: style ? AREA_COLOR_TOKEN[style.colorSlot] : 'var(--bx-text-muted)',
+        pattern: style?.pattern ?? 'solid',
+        waiting: !!s.waiting,
+      };
+    }),
+  );
+}

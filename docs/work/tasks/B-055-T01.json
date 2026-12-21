@@ -1,0 +1,55 @@
+{
+  "version": 1,
+  "id": "B-055-T01",
+  "parent": "B-055",
+  "title": "A train's head opens it; its PR links open a new tab",
+  "goal": "A train's head opens it; its PR links open a new tab",
+  "status": "closed",
+  "acceptance": [
+    "A spec committed failing first: a train's head is a button (its label and checks in its name) that emits trainOpen with the train, Enter and Space too, as a band's click emits open; a PR link opens in a new tab (target _blank, rel noopener) and says so to screen readers; in the Landing zone and in the past; axe",
+    "2026-12-18, closed: shipped in release 0.34.0 (#401) with #377 merged on green CI; NERV runs MasonKit UI 0.36.0 since 2026-12-17 23:40 (coordinator); validation automated"
+  ],
+  "dependsOn": [],
+  "resources": [
+    "AGENTS.md"
+  ],
+  "capabilities": [
+    "bounded-edit"
+  ],
+  "privacy": "Neutral content only; no secrets, tokens or personal data in Git. Fixtures are invented.",
+  "validation": [
+    "The checks in AGENTS.md, \"Checks before you finish\"; CI"
+  ],
+  "escalation": [
+    "Material scope growth or effort increase goes to the owner before adoption"
+  ],
+  "effort": {
+    "size": "medium",
+    "estimate": "2 h agent",
+    "basis": "Estimated 2026-12-13 at agent speed. Not a measurement.",
+    "reviewed": "2026-12-13",
+    "agentHours": 0
+  },
+  "category": "code",
+  "prs": [
+    {
+      "pr": 304,
+      "note": "recorded"
+    },
+    {
+      "pr": 377,
+      "note": "implemented; started by a NERV API job, stewarded"
+    },
+    {
+      "pr": 401,
+      "note": "release 0.34.0"
+    },
+    {
+      "pr": 487,
+      "note": "closed"
+    }
+  ],
+  "areas": [
+    "library"
+  ]
+}

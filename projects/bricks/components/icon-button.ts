@@ -1,0 +1,206 @@
+import {
+  afterRenderEffect,
+  Component,
+  ElementRef,
+  inject,
+  input,
+  model,
+  output,
+  signal,
+  viewChild,
+} from '@angular/core';
+import { BxIcon } from './icon';
+import { clipBounds } from './clip-bounds';
+import type { ButtonSize } from './button';
+
+export const ICON_BUTTON_KINDS = ['button', 'toggle', 'switch'] as const;
+/** `button` acts once; `toggle` is pressed or not (`aria-pressed`); `switch` is on or off (`role="switch"`). */
+export type IconButtonKind = (typeof ICON_BUTTON_KINDS)[number];
+
+let nextId = 0;
+
+/**
+ * An icon-only button whose `label` is its accessible name and its tooltip on hover and keyboard focus (never on focus by script; Escape hides it).
+ * `kind` `toggle` reports `aria-pressed`, `switch` reports `role="switch"` with `aria-checked`; both bind `[(on)]`,
+ * and the on state shows as a filled box with a bar under the icon, not by colour alone. Disabled stays in place
+ * and focusable (`aria-disabled`), so its name can still be read. The tooltip starts at the button's start, or at
+ * its end when the button sits in the inline-end half of its clipping container, and stays inside that container
+ * and the screen (B-038).
+ */
+@Component({
+  selector: 'bx-icon-button',
+  imports: [BxIcon],
+  host: {
+    '(mouseenter)': 'show()',
+    '(mouseleave)': 'hide()',
+    '(keyup)': 'onKeyup($event)',
+    '(focusout)': 'hide()',
+  },
+  template: `
+    <button
+      type="button"
+      class="bx-icon-button"
+      [attr.data-size]="size()"
+      [attr.data-on]="kind() !== 'button' && on() ? '' : null"
+      [attr.role]="kind() === 'switch' ? 'switch' : null"
+      [attr.aria-checked]="kind() === 'switch' ? on() : null"
+      [attr.aria-pressed]="kind() === 'toggle' ? on() : null"
+      [attr.aria-disabled]="disabled() || null"
+      [attr.aria-label]="label()"
+      (click)="onClick($event)"
+      (keydown.escape)="hide()"
+    >
+      <bx-icon [name]="icon()" />
+    </button>
+    <span
+      #tip
+      class="bx-icon-button-tip"
+      role="tooltip"
+      [id]="tipId"
+      [attr.data-side]="tipSide()"
+      [hidden]="!tipShown()"
+      [style.left.px]="tipLeft()"
+      [style.max-inline-size.px]="tipMax()"
+      >{{ label() }}</span
+    >
+  `,
+  styles: `
+    :host {
+      position: relative;
+      display: inline-block;
+    }
+    .bx-icon-button {
+      box-sizing: border-box;
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-inline-size: 36px;
+      min-block-size: 36px;
+      padding: 0;
+      border: var(--bx-line-width) solid var(--bx-border);
+      border-radius: var(--bx-control-radius);
+      background: none;
+      color: var(--bx-text);
+      font: inherit;
+      cursor: pointer;
+    }
+    .bx-icon-button[data-size='sm'] {
+      min-inline-size: 24px;
+      min-block-size: 24px;
+      --bx-icon-size: 16px;
+    }
+    @media (pointer: coarse) {
+      .bx-icon-button,
+      .bx-icon-button[data-size='sm'] {
+        min-inline-size: 44px;
+        min-block-size: 44px;
+      }
+    }
+    .bx-icon-button[data-on] {
+      background: var(--bx-accent);
+      border-color: var(--bx-accent);
+      color: var(--bx-on-accent);
+    }
+    .bx-icon-button[data-on]::after {
+      content: '';
+      position: absolute;
+      inset-inline: 25%;
+      inset-block-end: 1px;
+      block-size: 2px;
+      border-radius: 1px;
+      background: currentColor;
+    }
+    .bx-icon-button[aria-disabled='true'] {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .bx-icon-button-tip {
+      position: absolute;
+      z-index: 1;
+      inset-block-start: calc(100% + var(--bx-space-1));
+      left: 0;
+      box-sizing: border-box;
+      inline-size: max-content;
+      padding: var(--bx-space-1) var(--bx-space-2);
+      border-radius: var(--bx-control-radius);
+      background: var(--bx-text);
+      color: var(--bx-surface);
+      font-size: var(--bx-font-size-sm);
+      line-height: var(--bx-line-height-tight);
+    }
+    .bx-icon-button-tip[data-side='start'] {
+      inset-block-start: 50%;
+      transform: translateY(-50%);
+      margin-inline-start: calc(-1 * var(--bx-space-1));
+    }
+    .bx-icon-button-tip[hidden] {
+      display: none;
+    }
+  `,
+})
+export class BxIconButton {
+  /** The icon's name in the set (`ICON_NAMES`). */
+  readonly icon = input.required<string>();
+  /** The button's name: its accessible name and its tooltip. */
+  readonly label = input.required<string>();
+  readonly kind = input<IconButtonKind>('button');
+  /** `sm` is a 24 px target for dense toolbars; any size grows to 44 px on a coarse pointer. */
+  readonly size = input<ButtonSize>('md');
+  /** Pressed (`toggle`) or checked (`switch`); ignored for `button`. */
+  readonly on = model(false);
+  readonly disabled = input(false);
+  /** Where the tooltip sits: `below` the button, or at its `start` side where the space below holds content. */
+  readonly tipSide = input<'below' | 'start'>('below');
+  readonly pressed = output<MouseEvent>();
+
+  protected readonly tipId = `bx-icon-button-tip-${nextId++}`;
+  protected readonly tipShown = signal(false);
+  /** The tooltip's place from the host's left edge and its widest size, in px, measured when it shows. */
+  protected readonly tipLeft = signal(0);
+  protected readonly tipMax = signal<number | null>(null);
+  private readonly host: HTMLElement = inject(ElementRef).nativeElement;
+  private readonly tip = viewChild.required<ElementRef<HTMLElement>>('tip');
+
+  constructor() {
+    afterRenderEffect(() => {
+      const shown = this.tipShown();
+      const tip = this.tip().nativeElement;
+      if (shown) this.place(tip);
+    });
+  }
+
+  /** Puts the tooltip inside the nearest clipping container and the screen (B-038). */
+  private place(tip: HTMLElement): void {
+    const { start, end } = clipBounds(this.host);
+    const host = this.host.getBoundingClientRect();
+    const width = Math.min(tip.offsetWidth, end - start);
+    const atEnd = host.left + host.width / 2 > (start + end) / 2;
+    const want =
+      this.tipSide() === 'start' ? host.left - width : atEnd ? host.right - width : host.left;
+    this.tipMax.set(end - start);
+    this.tipLeft.set(Math.min(Math.max(want, start), end - width) - host.left);
+  }
+
+  protected show(): void {
+    this.tipShown.set(true);
+  }
+
+  /**
+   * Keyboard focus shows the tooltip: Tab's key-up lands on the newly focused button. Focus by script (a host
+   * focusing Close on open) shows nothing, so the tooltip never covers the content it opened over.
+   */
+  protected onKeyup(event: KeyboardEvent): void {
+    if (event.key !== 'Escape' && event.key !== 'Enter' && event.key !== ' ') this.show();
+  }
+
+  protected hide(): void {
+    this.tipShown.set(false);
+  }
+
+  protected onClick(event: MouseEvent): void {
+    if (this.disabled()) return;
+    if (this.kind() !== 'button') this.on.update((on) => !on);
+    this.pressed.emit(event);
+  }
+}

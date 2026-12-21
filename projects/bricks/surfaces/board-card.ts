@@ -1,0 +1,1055 @@
+import {
+  Component,
+  ElementRef,
+  afterRenderEffect,
+  computed,
+  inject,
+  input,
+  linkedSignal,
+  output,
+  signal,
+} from '@angular/core';
+import { BxButton, BxCard, BxIcon, BxIconButton } from '@brajesh31-dev/masonkit-ui/components';
+import { isIconName } from '@brajesh31-dev/masonkit-ui/foundations';
+import {
+  applyBoardOps,
+  validateSurfaceResult,
+  type BoardItem,
+  type BoardItemKind,
+  type BoardOp,
+  type BoardSurface,
+  type BoardVersion,
+  type BoardSide,
+  type BoardLinkStyle,
+  BOARD_LIMITS,
+  BOARD_LINK_STYLES,
+  BOARD_SIDES,
+} from '@brajesh31-dev/masonkit-ui/contract';
+import { linkEnds, nearestSide, type Point } from './board-lines';
+import { itemBox, lassoed } from './board-shapes';
+import { ZOOMS, ZOOM_START, boardExtent, boardViewBox } from './board-view';
+
+/** The board card's words; English defaults, the consumer passes its own (Italian in 𖣂 NERV). */
+export interface BoardLabels {
+  box: string;
+  note: string;
+  group: string;
+  text: string;
+  project: string;
+  ellipse: string;
+  line: string;
+  addBox: string;
+  addNote: string;
+  addText: string;
+  addProject: string;
+  addEllipse: string;
+  addLine: string;
+  /** The freehand lasso tool's name (F-054-T05). */
+  lasso: string;
+  descriptionField: string;
+  zoomIn: string;
+  zoomOut: string;
+  resetView: string;
+  labelField: string;
+  connections: string;
+  solid: string;
+  dashed: string;
+  dotted: string;
+  styleField: string;
+  fromSideField: string;
+  toSideField: string;
+  centre: string;
+  n: string;
+  s: string;
+  e: string;
+  w: string;
+  instructions: string;
+  /** The instructions of a version 2 board, which also resizes and describes (F-054). */
+  instructionsV2: string;
+  readOnlyInstructions: string;
+  invalid: string;
+}
+
+const ENGLISH: BoardLabels = {
+  box: 'Box',
+  note: 'Note',
+  group: 'Group',
+  text: 'Text',
+  project: 'Project',
+  ellipse: 'Ellipse',
+  line: 'Line',
+  addBox: 'Add box',
+  addNote: 'Add note',
+  addText: 'Add text',
+  addProject: 'Add project',
+  addEllipse: 'Add ellipse',
+  addLine: 'Add line',
+  lasso: 'Lasso',
+  descriptionField: 'Description',
+  zoomIn: 'Zoom in',
+  zoomOut: 'Zoom out',
+  resetView: 'Reset view',
+  labelField: 'Label',
+  connections: 'Connections',
+  solid: 'solid',
+  dashed: 'dashed',
+  dotted: 'dotted',
+  styleField: 'Style',
+  fromSideField: 'Start side',
+  toSideField: 'End side',
+  centre: 'Centre',
+  n: 'North',
+  s: 'South',
+  e: 'East',
+  w: 'West',
+  instructions:
+    'Arrow keys move an item (Shift: further), Space selects it, C connects the selected item to this one, Enter edits its label, Escape clears the selection. On the board itself, arrow keys pan.',
+  instructionsV2:
+    "Arrow keys move an item (Shift: further), Alt with arrow keys resizes it or moves a line's end, Space selects it, C connects the selected item to this one, Enter edits its label, D a project card's description, S a line's style, Escape clears the selection. On the board itself, arrow keys pan; with the Lasso on, drawing around items selects them (Shift adds). The Connections list under the board sets each arrow's style and the sides it meets.",
+  readOnlyInstructions: 'On the board, arrow keys pan.',
+  invalid: 'Invalid surface',
+};
+
+type Props = BoardSurface['props'];
+const STEP = 10;
+const BIG_STEP = 50;
+const SIZES: Record<Exclude<BoardItemKind, 'group'>, { w: number; h: number }> = {
+  box: { w: 120, h: 60 },
+  note: { w: 160, h: 80 },
+  text: { w: 160, h: 40 },
+  project: { w: 200, h: 100 },
+  ellipse: { w: 140, h: 80 },
+  /** A line from its start to 120 units right (F-054-T05). */
+  line: { w: 120, h: 0 },
+};
+/** The resize handle's side, in board units. */
+const HANDLE = 12;
+
+/** The first `<prefix>-<n>` not yet used on the board. */
+function freeId(props: Props, prefix: string): string {
+  const used = new Set([...props.items.map((i) => i.id), ...props.links.map((l) => l.id)]);
+  let n = 1;
+  while (used.has(`${prefix}-${n}`)) n++;
+  return `${prefix}-${n}`;
+}
+
+let nextBoardId = 0;
+
+/** A size within the board's limits: from the least size up, or for a line's end either way (F-054-T05). */
+function clampSize(i: BoardItem, v: number): number {
+  const { minSize, maxSize } = BOARD_LIMITS;
+  return Math.min(maxSize, Math.max(i.kind === 'line' ? -maxSize : minSize, v));
+}
+
+/**
+ * `nerv-board-card` (F-021-T07): boxes, sticky notes, group frames and arrows on a board both the owner and a model
+ * edit. The owner edits by pointer (drag an item; drag the board to pan) or by keys (arrows move, Space selects, C
+ * connects, Enter labels; arrows on the board pan); every change is a validated `BoardOp` emitted as `changed`, made
+ * by `author`. A model changes a board only through `applyBoardOps` in the consumer. `readOnly` (a generated view
+ * such as a code graph) keeps pan and zoom only.
+ */
+@Component({
+  selector: 'bx-board-card',
+  imports: [BxCard, BxButton, BxIcon, BxIconButton],
+  template: `
+    @let l = words();
+    <bx-card [label]="title()">
+      <h3 class="bx-board-card-title">{{ title() }}</h3>
+      @if (board(); as b) {
+        <div class="bx-board-card-toolbar" role="toolbar" [attr.aria-label]="title()">
+          @if (!b.readOnly) {
+            <bx-button size="sm" (pressed)="add('box')">{{ l.addBox }}</bx-button>
+            <bx-button size="sm" (pressed)="add('note')">{{ l.addNote }}</bx-button>
+            @if (version() === 2) {
+              <bx-button size="sm" (pressed)="add('text')">{{ l.addText }}</bx-button>
+              <bx-button size="sm" (pressed)="add('project')">{{ l.addProject }}</bx-button>
+              <bx-button size="sm" (pressed)="add('ellipse')">{{ l.addEllipse }}</bx-button>
+              <bx-button size="sm" (pressed)="add('line')">{{ l.addLine }}</bx-button>
+              <bx-icon-button size="sm" kind="toggle" icon="lasso" [label]="l.lasso" [(on)]="lassoOn" />
+            }
+            <bx-button size="sm" [disabled]="!selected().length" (pressed)="groupSelected()">
+              {{ l.group }}
+            </bx-button>
+          }
+          <bx-button size="sm" [disabled]="zoomAt() === zooms.length - 1" (pressed)="zoomBy(1)">
+            {{ l.zoomIn }}
+          </bx-button>
+          <bx-button size="sm" [disabled]="zoomAt() === 0" (pressed)="zoomBy(-1)">{{ l.zoomOut }}</bx-button>
+          <bx-button size="sm" (pressed)="resetView()">{{ l.resetView }}</bx-button>
+        </div>
+        @if (editing(); as e) {
+          <label class="bx-board-card-label-edit">
+            <span>{{ e.field === 'label' ? l.labelField : l.descriptionField }}</span>
+            <input
+              class="bx-board-card-label-field"
+              type="text"
+              [attr.maxlength]="e.field === 'label' ? 200 : 500"
+              [value]="e.text"
+              (input)="editing.set({ id: e.id, field: e.field, text: $any($event.target).value })"
+              (keydown)="onLabelKey($event)"
+            />
+          </label>
+        }
+        <svg
+          class="bx-board-card-board"
+          tabindex="0"
+          role="group"
+          [attr.aria-label]="title()"
+          [attr.aria-describedby]="helpId"
+          [attr.viewBox]="viewBox()"
+          (keydown)="onBoardKey($event)"
+          (pointerdown)="onBoardDown($event)"
+          (pointermove)="onPointerMove($event)"
+          (pointerup)="onPointerUp($event)"
+          (pointercancel)="onPointerUp($event)"
+        >
+          <defs>
+            <marker [attr.id]="arrowId" viewBox="0 0 10 10" refX="10" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+              <path class="bx-board-card-arrow" d="M0 0L10 5L0 10z" />
+            </marker>
+          </defs>
+          @for (i of groups(); track i.id) {
+            <g
+              class="bx-board-card-item bx-board-card-group"
+              [attr.data-board-id]="i.id"
+              [attr.role]="b.readOnly ? 'img' : 'button'"
+              [attr.tabindex]="b.readOnly ? null : 0"
+              [attr.aria-label]="name(i)"
+              [attr.aria-pressed]="b.readOnly ? null : isSelected(i.id)"
+              (keydown)="onItemKey($event, i)"
+              (pointerdown)="onItemDown($event, i)"
+            >
+              <rect [attr.x]="i.x" [attr.y]="i.y" [attr.width]="i.w" [attr.height]="i.h" rx="8" />
+              <text [attr.x]="i.x + 8" [attr.y]="i.y + 18" aria-hidden="true">{{ i.label }}</text>
+            </g>
+          }
+          @for (k of lines(); track k.id) {
+            <line
+              class="bx-board-card-link"
+              [attr.data-link-id]="k.id"
+              [attr.data-style]="k.style"
+              [attr.stroke-dasharray]="dashes[k.style]"
+              [attr.x1]="k.x1"
+              [attr.y1]="k.y1"
+              [attr.x2]="k.x2"
+              [attr.y2]="k.y2"
+              [attr.marker-end]="'url(#' + arrowId + ')'"
+            />
+            @if (k.label) {
+              <text class="bx-board-card-link-label" [attr.x]="k.mx" [attr.y]="k.my - 4" text-anchor="middle" aria-hidden="true">
+                {{ k.label }}
+              </text>
+            }
+          }
+          @for (i of shapeLines(); track i.id) {
+            <g
+              class="bx-board-card-item bx-board-card-shape-line"
+              [attr.data-board-id]="i.id"
+              [attr.role]="b.readOnly ? 'img' : 'button'"
+              [attr.tabindex]="b.readOnly ? null : 0"
+              [attr.aria-label]="name(i)"
+              [attr.aria-pressed]="b.readOnly ? null : isSelected(i.id)"
+              (keydown)="onItemKey($event, i)"
+              (pointerdown)="onItemDown($event, i)"
+            >
+              <line class="bx-board-card-hit" [attr.x1]="i.x" [attr.y1]="i.y" [attr.x2]="i.x + i.w" [attr.y2]="i.y + i.h" />
+              <line
+                class="bx-board-card-stroke"
+                [attr.data-style]="i.style ?? 'solid'"
+                [attr.stroke-dasharray]="dashes[i.style ?? 'solid']"
+                [attr.x1]="i.x"
+                [attr.y1]="i.y"
+                [attr.x2]="i.x + i.w"
+                [attr.y2]="i.y + i.h"
+              />
+              @if (i.label) {
+                <text class="bx-board-card-link-label" [attr.x]="i.x + i.w / 2" [attr.y]="i.y + i.h / 2 - 6" text-anchor="middle" aria-hidden="true">
+                  {{ i.label }}
+                </text>
+              }
+            </g>
+          }
+          @for (i of cards(); track i.id) {
+            <g
+              class="bx-board-card-item"
+              [class.bx-board-card-note]="i.kind === 'note'"
+              [class.bx-board-card-free]="i.kind === 'text'"
+              [class.bx-board-card-project]="i.kind === 'project'"
+              [class.bx-board-card-ellipse]="i.kind === 'ellipse'"
+              [attr.data-board-id]="i.id"
+              [attr.role]="b.readOnly ? 'img' : 'button'"
+              [attr.tabindex]="b.readOnly ? null : 0"
+              [attr.aria-label]="name(i)"
+              [attr.aria-description]="i.kind === 'project' && i.description ? i.description : null"
+              [attr.aria-pressed]="b.readOnly ? null : isSelected(i.id)"
+              (keydown)="onItemKey($event, i)"
+              (pointerdown)="onItemDown($event, i)"
+            >
+              @if (i.kind === 'ellipse') {
+                <ellipse [attr.cx]="i.x + i.w / 2" [attr.cy]="i.y + i.h / 2" [attr.rx]="i.w / 2" [attr.ry]="i.h / 2" />
+              } @else {
+                <rect [attr.x]="i.x" [attr.y]="i.y" [attr.width]="i.w" [attr.height]="i.h" rx="4" />
+              }
+              <foreignObject [attr.x]="i.x" [attr.y]="i.y" [attr.width]="i.w" [attr.height]="i.h" aria-hidden="true">
+                @if (i.kind === 'project') {
+                  <div class="bx-board-card-text">
+                    <div class="bx-board-card-project-head">
+                      @if (i.icon) {
+                        @if (isIcon(i.icon)) {
+                          <bx-icon [name]="i.icon" />
+                        } @else {
+                          <span class="bx-board-card-project-icon">{{ i.icon }}</span>
+                        }
+                      }
+                      <strong>{{ i.label }}</strong>
+                    </div>
+                    @if (i.description) {
+                      <p class="bx-board-card-project-description">{{ i.description }}</p>
+                    }
+                  </div>
+                } @else {
+                  <div class="bx-board-card-text">{{ i.label }}</div>
+                }
+              </foreignObject>
+            </g>
+          }
+          @if (lassoPath(); as path) {
+            <polygon class="bx-board-card-lasso" [attr.points]="path" aria-hidden="true" />
+          }
+          @if (version() === 2 && !b.readOnly) {
+            @for (k of lines(); track k.id) {
+              <circle
+                class="bx-board-card-end"
+                [attr.data-end-for]="k.id + ' from'"
+                [attr.cx]="k.x1"
+                [attr.cy]="k.y1"
+                r="5"
+                aria-hidden="true"
+                (pointerdown)="onEndDown($event, k.id, 'from')"
+              />
+              <circle
+                class="bx-board-card-end"
+                [attr.data-end-for]="k.id + ' to'"
+                [attr.cx]="k.x2"
+                [attr.cy]="k.y2"
+                r="5"
+                aria-hidden="true"
+                (pointerdown)="onEndDown($event, k.id, 'to')"
+              />
+            }
+            @for (i of b.items; track i.id) {
+              @if (isSelected(i.id)) {
+                <rect
+                  class="bx-board-card-handle"
+                  [attr.data-handle-for]="i.id"
+                  [attr.x]="i.x + i.w - handle / 2"
+                  [attr.y]="i.y + i.h - handle / 2"
+                  [attr.width]="handle"
+                  [attr.height]="handle"
+                  aria-hidden="true"
+                  (pointerdown)="onHandleDown($event, i)"
+                />
+              }
+            }
+          }
+        </svg>
+        <p class="bx-sr-only" [id]="helpId">{{
+            b.readOnly ? l.readOnlyInstructions : version() === 2 ? l.instructionsV2 : l.instructions
+          }}</p>
+        @if (version() === 2 && !b.readOnly) {
+          <details class="bx-board-card-connections-panel">
+            <summary>{{ l.connections }} ({{ lines().length }})</summary>
+            <ul class="bx-board-card-connections" [attr.aria-label]="l.connections">
+              @for (k of lines(); track k.id) {
+                <li>
+                  <fieldset>
+                  <legend class="bx-board-card-connection-text">{{ k.text }}</legend>
+                  <label>
+                    {{ l.styleField }}
+                    <select (change)="setArrow(k.id, 'style', $event)">
+                      @for (st of styles; track st) {
+                        <option [value]="st" [selected]="k.style === st">{{ l[st] }}</option>
+                      }
+                    </select>
+                  </label>
+                  <label>
+                    {{ l.fromSideField }}
+                    <select (change)="setArrow(k.id, 'fromSide', $event)">
+                      <option value="" [selected]="!k.fromSide">{{ l.centre }}</option>
+                      @for (sd of sides; track sd) {
+                        <option [value]="sd" [selected]="k.fromSide === sd">{{ l[sd] }}</option>
+                      }
+                    </select>
+                  </label>
+                  <label>
+                    {{ l.toSideField }}
+                    <select (change)="setArrow(k.id, 'toSide', $event)">
+                      <option value="" [selected]="!k.toSide">{{ l.centre }}</option>
+                      @for (sd of sides; track sd) {
+                        <option [value]="sd" [selected]="k.toSide === sd">{{ l[sd] }}</option>
+                      }
+                    </select>
+                  </label>
+                </fieldset>
+                </li>
+              }
+            </ul>
+          </details>
+        } @else {
+          <ul class="bx-board-card-connections bx-sr-only" [attr.aria-label]="l.connections">
+            @for (k of lines(); track k.id) {
+              <li>{{ k.text }}</li>
+            }
+          </ul>
+        }
+      } @else {
+        <p class="bx-board-card-muted">{{ l.invalid }}</p>
+      }
+    </bx-card>
+  `,
+  styles: `
+    .bx-board-card-title {
+      margin: 0;
+      font-size: var(--bx-font-size-lg);
+      font-weight: var(--bx-font-weight-medium);
+    }
+    .bx-board-card-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: var(--bx-space-2);
+    }
+    .bx-board-card-label-edit {
+      display: flex;
+      align-items: center;
+      gap: var(--bx-space-2);
+      font-size: var(--bx-font-size-sm);
+    }
+    .bx-board-card-label-field {
+      flex: 1 1 auto;
+      min-inline-size: 0;
+      min-block-size: 32px;
+      padding: var(--bx-control-padding);
+      border: var(--bx-line-width) solid var(--bx-control-border);
+      border-radius: var(--bx-control-radius);
+      background: var(--bx-control-bg);
+      color: var(--bx-control-fg);
+      font: inherit;
+    }
+    .bx-board-card-board {
+      display: block;
+      inline-size: 100%;
+      block-size: var(--bx-board-height);
+      border: var(--bx-line-width) solid var(--bx-border);
+      border-radius: var(--bx-radius);
+      background: var(--bx-surface);
+      touch-action: none;
+      user-select: none;
+    }
+    .bx-board-card-board:focus-visible,
+    .bx-board-card-item:focus-visible {
+      outline: var(--bx-focus-width) solid var(--bx-focus);
+      outline-offset: 2px;
+    }
+    .bx-board-card-item rect,
+    .bx-board-card-item ellipse {
+      fill: var(--bx-surface-raised);
+      stroke: var(--bx-border);
+      stroke-width: 1;
+    }
+    .bx-board-card-item.bx-board-card-ellipse .bx-board-card-text {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+    .bx-board-card-shape-line .bx-board-card-stroke {
+      stroke: var(--bx-text);
+      stroke-width: 2;
+      stroke-linecap: round;
+    }
+    .bx-board-card-shape-line .bx-board-card-hit {
+      stroke: transparent;
+      stroke-width: 12;
+    }
+    .bx-board-card-shape-line[aria-pressed='true'] .bx-board-card-stroke {
+      stroke: var(--bx-accent);
+      stroke-width: 3;
+    }
+    .bx-board-card-lasso {
+      fill: color-mix(in srgb, var(--bx-accent) 10%, transparent);
+      stroke: var(--bx-accent);
+      stroke-width: 1.5;
+      stroke-dasharray: 6 4;
+      pointer-events: none;
+    }
+    .bx-board-card-item.bx-board-card-note rect {
+      fill: color-mix(in srgb, var(--bx-warn) 18%, var(--bx-surface-raised));
+    }
+    .bx-board-card-item.bx-board-card-free rect {
+      fill: transparent;
+      stroke: none;
+    }
+    .bx-board-card-item.bx-board-card-project rect {
+      stroke: var(--bx-text-muted);
+      stroke-width: 1.5;
+    }
+    .bx-board-card-project-head {
+      display: flex;
+      align-items: center;
+      gap: var(--bx-space-1);
+    }
+    .bx-board-card-project-icon {
+      font-size: var(--bx-font-size-md);
+    }
+    .bx-board-card-project-description {
+      margin: var(--bx-space-1) 0 0;
+      color: var(--bx-text-muted);
+    }
+    .bx-board-card-end {
+      fill: var(--bx-surface-raised);
+      stroke: var(--bx-accent);
+      stroke-width: 1.5;
+      cursor: crosshair;
+    }
+    .bx-board-card-connections-panel {
+      font-size: var(--bx-font-size-sm);
+    }
+    .bx-board-card-connections-panel summary {
+      cursor: pointer;
+    }
+    .bx-board-card-connections-panel ul {
+      margin: var(--bx-space-2) 0 0;
+      padding: 0;
+      list-style: none;
+      display: grid;
+      gap: var(--bx-space-2);
+    }
+    .bx-board-card-connections-panel fieldset {
+      margin: 0;
+      padding: 0;
+      border: none;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: var(--bx-space-1) var(--bx-space-3);
+    }
+    .bx-board-card-connection-text {
+      float: inline-start;
+      padding: 0;
+      flex: 1 1 12rem;
+      overflow-wrap: anywhere;
+    }
+    .bx-board-card-connections-panel select {
+      min-block-size: 32px;
+      border: var(--bx-line-width) solid var(--bx-control-border);
+      border-radius: var(--bx-control-radius);
+      background: var(--bx-control-bg);
+      color: var(--bx-control-fg);
+      font: inherit;
+    }
+    .bx-board-card-handle {
+      fill: var(--bx-accent);
+      stroke: var(--bx-surface);
+      cursor: nwse-resize;
+    }
+    .bx-board-card-item.bx-board-card-group rect {
+      fill: none;
+      stroke: var(--bx-text-muted);
+      stroke-dasharray: 6 4;
+    }
+    .bx-board-card-item[aria-pressed='true'] rect,
+    .bx-board-card-item[aria-pressed='true'] ellipse,
+    .bx-board-card-item.bx-board-card-free[aria-pressed='true'] rect {
+      stroke: var(--bx-accent);
+      stroke-width: 3;
+    }
+    .bx-board-card-item[role='button'] {
+      cursor: grab;
+    }
+    text {
+      fill: var(--bx-text);
+      font-family: var(--bx-font);
+      font-size: var(--bx-font-size-sm);
+    }
+    .bx-board-card-link {
+      stroke: var(--bx-text-muted);
+      stroke-width: 1.5;
+      stroke-linecap: round;
+    }
+    .bx-board-card-arrow {
+      fill: var(--bx-text-muted);
+    }
+    .bx-board-card-link-label {
+      fill: var(--bx-text-muted);
+    }
+    .bx-board-card-text {
+      box-sizing: border-box;
+      block-size: 100%;
+      padding: var(--bx-space-2);
+      overflow: hidden;
+      color: var(--bx-text);
+      font-size: var(--bx-font-size-sm);
+      overflow-wrap: anywhere;
+    }
+    .bx-board-card-muted {
+      margin: 0;
+      color: var(--bx-text-muted);
+      font-size: var(--bx-font-size-sm);
+    }
+  `,
+})
+export class BxBoardCard {
+  readonly surface = input<unknown>();
+  readonly labels = input<Partial<BoardLabels>>({});
+  /** Who the owner's edits are attributed to. */
+  readonly author = input('owner');
+  /** Each edit, validated and already applied here; the consumer saves it. */
+  readonly changed = output<BoardOp>();
+
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private readonly uid = nextBoardId++;
+  protected readonly helpId = `bx-board-${this.uid}-help`;
+  protected readonly arrowId = `bx-board-${this.uid}-arrow`;
+  protected readonly zooms = ZOOMS;
+  protected readonly handle = HANDLE;
+  protected readonly styles = BOARD_LINK_STYLES;
+  protected readonly sides = BOARD_SIDES;
+  /** F-054-T03: the line pattern of each arrow style; the connections list says the style in words too. */
+  protected readonly dashes: Record<BoardLinkStyle, string | null> = {
+    solid: null,
+    dashed: '8 5',
+    dotted: '0.5 4',
+  };
+  protected readonly isIcon = isIconName;
+  protected readonly words = computed<BoardLabels>(() => ({ ...ENGLISH, ...this.labels() }));
+
+  private readonly validSurface = computed(() => {
+    const r = validateSurfaceResult(this.surface());
+    return r.ok && r.surface.component === 'nerv-board-card' ? r.surface : null;
+  });
+  private readonly valid = computed(() => this.validSurface()?.props ?? null);
+  /** The board's surface version: 2 adds resize, text labels and project cards (F-054). */
+  protected readonly version = computed<BoardVersion>(() => this.validSurface()?.version ?? 1);
+  protected readonly title = computed(() => this.valid()?.title ?? 'Board');
+  /** The board as edited here; a new payload replaces it. */
+  protected readonly board = linkedSignal<Props | null, Props | null>({
+    source: this.valid,
+    computation: (p) => p,
+  });
+  protected readonly selected = linkedSignal<unknown, string[]>({
+    source: this.valid,
+    computation: () => [],
+  });
+  protected readonly editing = signal<{
+    id: string;
+    field: 'label' | 'description';
+    text: string;
+  } | null>(null);
+  protected readonly zoomAt = linkedSignal<unknown, number>({
+    source: this.valid,
+    computation: () => ZOOM_START,
+  });
+  private readonly pan = linkedSignal<unknown, { x: number; y: number }>({
+    source: this.valid,
+    computation: () => ({ x: 0, y: 0 }),
+  });
+  /** The board's extent when it arrived, so editing does not move the view. */
+  private readonly extent = computed(() => boardExtent(this.valid()?.items ?? []));
+  protected readonly viewBox = computed(() =>
+    boardViewBox(this.extent(), this.zoomAt(), this.pan()),
+  );
+
+  protected readonly groups = computed(
+    () => this.board()?.items.filter((i) => i.kind === 'group') ?? [],
+  );
+  protected readonly cards = computed(
+    () => this.board()?.items.filter((i) => i.kind !== 'group' && i.kind !== 'line') ?? [],
+  );
+  /** F-054-T05: line items, drawn over the arrows and under the cards. */
+  protected readonly shapeLines = computed(
+    () => this.board()?.items.filter((i) => i.kind === 'line') ?? [],
+  );
+  /** F-054-T05: the lasso tool is on: a press on the board draws a freehand selection instead of panning. */
+  protected readonly lassoOn = signal(false);
+  /** The lasso being drawn, in board units. */
+  private readonly lassoPoints = signal<Point[] | null>(null);
+  protected readonly lassoPath = computed(
+    () =>
+      this.lassoPoints()
+        ?.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`)
+        .join(' ') ?? null,
+  );
+  protected readonly lines = computed(() => {
+    const b = this.board();
+    if (!b) return [];
+    const byId = new Map(b.items.map((i) => [i.id, i]));
+    const ends = linkEnds(b.items, b.links);
+    const l = this.words();
+    const v2 = this.version() === 2;
+    return b.links.map((k) => {
+      const from = byId.get(k.from)!;
+      const to = byId.get(k.to)!;
+      const { start, tip } = ends.get(k.id)!;
+      const style = k.style ?? 'solid';
+      return {
+        id: k.id,
+        style,
+        fromSide: k.fromSide,
+        toSide: k.toSide,
+        label: k.label ?? '',
+        x1: start.x,
+        y1: start.y,
+        x2: tip.x,
+        y2: tip.y,
+        mx: (start.x + tip.x) / 2,
+        my: (start.y + tip.y) / 2,
+        text: `${from.label || from.id} → ${to.label || to.id}${k.label ? `: ${k.label}` : ''}${v2 ? `, ${l[style]}` : ''}`,
+      };
+    });
+  });
+
+  private drag: {
+    pointer: number;
+    id: string | null;
+    /** Resizing from the handle rather than moving. */
+    resize?: boolean;
+    /** Dragging an arrow end: the link and which end. */
+    end?: { link: string; which: 'from' | 'to' };
+    /** Drawing a lasso (F-054-T05). */
+    lasso?: boolean;
+    x: number;
+    y: number;
+    ox: number;
+    oy: number;
+  } | null = null;
+
+  constructor() {
+    // The label field takes focus when it opens.
+    afterRenderEffect({
+      write: () => {
+        if (this.editing())
+          this.host.querySelector<HTMLInputElement>('input.bx-board-card-label-field')?.focus();
+      },
+    });
+  }
+
+  protected name(i: BoardItem): string {
+    const l = this.words();
+    const kind = {
+      box: l.box,
+      note: l.note,
+      group: l.group,
+      text: l.text,
+      project: l.project,
+      ellipse: l.ellipse,
+      line: l.line,
+    }[i.kind];
+    const group = i.group ? this.board()?.items.find((g) => g.id === i.group) : undefined;
+    const where = group ? `, in ${group.label}` : '';
+    // A line says its style in words, as an arrow does.
+    if (i.kind === 'line')
+      return `${kind}${i.label ? `: ${i.label}` : ''}, ${l[i.style ?? 'solid']}${where}`;
+    return `${kind}: ${i.label}${where}`;
+  }
+
+  protected isSelected(id: string): boolean {
+    return this.selected().includes(id);
+  }
+
+  /** Applies one of the owner's edits here and emits it; an edit the board rules refuse changes nothing. */
+  private edit(op: BoardOp): boolean {
+    const b = this.board();
+    if (!b || b.readOnly) return false;
+    const r = applyBoardOps(b, [op], this.version());
+    if (!r.ok) return false;
+    this.board.set(r.props);
+    this.changed.emit(op);
+    return true;
+  }
+
+  protected add(kind: Exclude<BoardItemKind, 'group'>): void {
+    const b = this.board();
+    if (!b) return;
+    const [vx, vy, vw, vh] = this.viewBox().split(' ').map(Number) as [
+      number,
+      number,
+      number,
+      number,
+    ];
+    const { w, h } = SIZES[kind];
+    const item = {
+      id: freeId(b, kind),
+      kind,
+      x: Math.round(vx + (vw - w) / 2),
+      y: Math.round(vy + (vh - h) / 2),
+      w,
+      h,
+      label: '',
+    };
+    if (this.edit({ op: 'add', by: this.author(), item }))
+      this.editing.set({ id: item.id, field: 'label', text: '' });
+  }
+
+  protected groupSelected(): void {
+    const b = this.board();
+    const members = b?.items.filter((i) => this.isSelected(i.id) && i.kind !== 'group') ?? [];
+    if (!b || !members.length) return;
+    const boxes = members.map(itemBox);
+    const x = Math.min(...boxes.map((i) => i.x)) - 20;
+    const y = Math.min(...boxes.map((i) => i.y)) - 30;
+    const w = Math.max(...boxes.map((i) => i.x + i.w)) + 20 - x;
+    const h = Math.max(...boxes.map((i) => i.y + i.h)) + 20 - y;
+    const group = {
+      id: freeId(b, 'group'),
+      kind: 'group' as const,
+      x,
+      y,
+      w,
+      h,
+      label: this.words().group,
+    };
+    if (!this.edit({ op: 'add', by: this.author(), item: group })) return;
+    this.edit({ op: 'group', by: this.author(), ids: members.map((i) => i.id), group: group.id });
+    this.selected.set([]);
+  }
+
+  protected zoomBy(step: number): void {
+    this.zoomAt.update((z) => Math.max(0, Math.min(ZOOMS.length - 1, z + step)));
+  }
+
+  protected resetView(): void {
+    this.zoomAt.set(ZOOM_START);
+    this.pan.set({ x: 0, y: 0 });
+  }
+
+  protected onBoardKey(event: KeyboardEvent): void {
+    if (event.target !== event.currentTarget) return;
+    const d = (event.shiftKey ? BIG_STEP : STEP * 4) / ZOOMS[this.zoomAt()]!;
+    const move = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[
+      event.key
+    ];
+    if (!move) return;
+    event.preventDefault();
+    this.pan.update((p) => ({ x: p.x + move[0]!, y: p.y + move[1]! }));
+  }
+
+  protected onItemKey(event: KeyboardEvent, i: BoardItem): void {
+    if (this.board()?.readOnly) return;
+    const d = event.shiftKey ? BIG_STEP : STEP;
+    const move = { ArrowLeft: [-d, 0], ArrowRight: [d, 0], ArrowUp: [0, -d], ArrowDown: [0, d] }[
+      event.key
+    ];
+    if (move) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.altKey) {
+        if (this.version() === 2) this.resize(i, i.w + move[0]!, i.h + move[1]!);
+        return;
+      }
+      this.edit({ op: 'move', by: this.author(), id: i.id, x: i.x + move[0]!, y: i.y + move[1]! });
+      return;
+    }
+    if (event.key === ' ') {
+      event.preventDefault();
+      this.selected.update((s) => (s.includes(i.id) ? s.filter((x) => x !== i.id) : [...s, i.id]));
+    } else if (event.key === 'c' || event.key === 'C') {
+      const [from] = this.selected();
+      if (this.selected().length !== 1 || from === i.id) return;
+      event.preventDefault();
+      const link = { id: freeId(this.board()!, 'link'), from: from!, to: i.id };
+      if (this.edit({ op: 'connect', by: this.author(), link })) this.selected.set([]);
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      this.editing.set({ id: i.id, field: 'label', text: i.label });
+    } else if ((event.key === 'd' || event.key === 'D') && i.kind === 'project') {
+      event.preventDefault();
+      this.editing.set({ id: i.id, field: 'description', text: i.description ?? '' });
+    } else if ((event.key === 's' || event.key === 'S') && i.kind === 'line') {
+      // F-054-T05: S steps a line through solid, dashed and dotted.
+      event.preventDefault();
+      const at = BOARD_LINK_STYLES.indexOf(i.style ?? 'solid');
+      const style = BOARD_LINK_STYLES[(at + 1) % BOARD_LINK_STYLES.length]!;
+      this.edit({ op: 'arrow', by: this.author(), id: i.id, style });
+    } else if (event.key === 'Escape') {
+      this.selected.set([]);
+    }
+  }
+
+  /** Resizes an item within the board's size limits, as one validated edit; a line's end moves either way. */
+  private resize(i: BoardItem, w: number, h: number): void {
+    const clamp = (v: number) => clampSize(i, v);
+    const [cw, ch] = [clamp(w), clamp(h)];
+    if (cw !== i.w || ch !== i.h)
+      this.edit({ op: 'resize', by: this.author(), id: i.id, w: cw, h: ch });
+  }
+
+  protected onLabelKey(event: KeyboardEvent): void {
+    const e = this.editing();
+    if (!e || (event.key !== 'Enter' && event.key !== 'Escape')) return;
+    event.preventDefault();
+    if (event.key === 'Enter')
+      this.edit(
+        e.field === 'label'
+          ? { op: 'label', by: this.author(), id: e.id, label: e.text.trim() }
+          : { op: 'describe', by: this.author(), id: e.id, description: e.text.trim() },
+      );
+    this.editing.set(null);
+    this.host.querySelector<SVGGElement>(`[data-board-id="${CSS.escape(e.id)}"]`)?.focus();
+  }
+
+  /** Pointer position in board units, or null where the browser cannot tell (no layout). */
+  private point(event: PointerEvent): { x: number; y: number } | null {
+    const svg = this.host.querySelector<SVGSVGElement>('svg.bx-board-card-board');
+    const m = svg?.getScreenCTM?.();
+    if (!svg || !m) return null;
+    const p = new DOMPoint(event.clientX, event.clientY).matrixTransform(m.inverse());
+    return { x: p.x, y: p.y };
+  }
+
+  protected onItemDown(event: PointerEvent, i: BoardItem): void {
+    // With the lasso on, a press on an item starts the lasso on the board instead.
+    if (this.board()?.readOnly || event.button !== 0 || this.lassoOn()) return;
+    const p = this.point(event);
+    if (!p) return;
+    event.stopPropagation();
+    (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+    this.drag = { pointer: event.pointerId, id: i.id, x: p.x, y: p.y, ox: i.x, oy: i.y };
+  }
+
+  protected onHandleDown(event: PointerEvent, i: BoardItem): void {
+    if (event.button !== 0) return;
+    const p = this.point(event);
+    if (!p) return;
+    event.stopPropagation();
+    (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+    this.drag = {
+      pointer: event.pointerId,
+      id: i.id,
+      resize: true,
+      x: p.x,
+      y: p.y,
+      ox: i.w,
+      oy: i.h,
+    };
+  }
+
+  protected setArrow(id: string, key: 'style' | 'fromSide' | 'toSide', event: Event): void {
+    const value = (event.target as HTMLSelectElement).value;
+    this.edit(
+      key === 'style'
+        ? { op: 'arrow', by: this.author(), id, style: value as BoardLinkStyle }
+        : { op: 'arrow', by: this.author(), id, [key]: value ? (value as BoardSide) : null },
+    );
+  }
+
+  protected onEndDown(event: PointerEvent, link: string, which: 'from' | 'to'): void {
+    if (event.button !== 0) return;
+    const p = this.point(event);
+    if (!p) return;
+    event.stopPropagation();
+    (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+    this.drag = {
+      pointer: event.pointerId,
+      id: null,
+      end: { link, which },
+      x: p.x,
+      y: p.y,
+      ox: 0,
+      oy: 0,
+    };
+  }
+
+  protected onBoardDown(event: PointerEvent): void {
+    if (event.button !== 0 || this.drag) return;
+    const p = this.point(event);
+    if (!p) return;
+    (event.currentTarget as Element).setPointerCapture?.(event.pointerId);
+    if (this.lassoOn() && this.version() === 2 && !this.board()?.readOnly) {
+      this.drag = { pointer: event.pointerId, id: null, lasso: true, x: p.x, y: p.y, ox: 0, oy: 0 };
+      this.lassoPoints.set([p]);
+      return;
+    }
+    const pan = this.pan();
+    this.drag = {
+      pointer: event.pointerId,
+      id: null,
+      x: event.clientX,
+      y: event.clientY,
+      ox: pan.x,
+      oy: pan.y,
+    };
+  }
+
+  protected onPointerMove(event: PointerEvent): void {
+    const d = this.drag;
+    if (!d || event.pointerId !== d.pointer || d.end) return;
+    if (d.lasso) {
+      const p = this.point(event);
+      if (p) this.lassoPoints.update((ps) => [...(ps ?? []), p]);
+      return;
+    }
+    if (d.id === null) {
+      // Pan: the board follows the pointer, in board units at the current zoom.
+      const svg = this.host.querySelector<SVGSVGElement>('svg.bx-board-card-board')!;
+      const scale = Number(this.viewBox().split(' ')[2]) / (svg.getBoundingClientRect().width || 1);
+      this.pan.set({
+        x: d.ox - (event.clientX - d.x) * scale,
+        y: d.oy - (event.clientY - d.y) * scale,
+      });
+      return;
+    }
+    const p = this.point(event);
+    const b = this.board();
+    if (!p || !b) return;
+    const x = Math.round(d.ox + p.x - d.x);
+    const y = Math.round(d.oy + p.y - d.y);
+    const item = b.items.find((i) => i.id === d.id);
+    if (!item) return;
+    const patch = d.resize ? { w: clampSize(item, x), h: clampSize(item, y) } : { x, y };
+    this.board.set({ ...b, items: b.items.map((i) => (i.id === d.id ? { ...i, ...patch } : i)) });
+  }
+
+  protected onPointerUp(event: PointerEvent): void {
+    const d = this.drag;
+    if (!d || event.pointerId !== d.pointer) return;
+    this.drag = null;
+    if (d.lasso) {
+      // The items the closed path encloses become the selection; Shift adds them to it.
+      const ids = lassoed(this.board()?.items ?? [], this.lassoPoints() ?? []);
+      this.lassoPoints.set(null);
+      this.selected.update((s) => (event.shiftKey ? [...new Set([...s, ...ids])] : ids));
+      return;
+    }
+    if (d.end) {
+      // The end snaps to the side of its item nearest where it was dropped.
+      const p = this.point(event);
+      const b = this.board();
+      const link = b?.links.find((k) => k.id === d.end!.link);
+      const item = link && b?.items.find((i) => i.id === link[d.end!.which]);
+      if (!p || !item) return;
+      const key = d.end.which === 'from' ? 'fromSide' : 'toSide';
+      this.edit({ op: 'arrow', by: this.author(), id: link.id, [key]: nearestSide(item, p) });
+      return;
+    }
+    if (d.id === null) return;
+    const item = this.board()?.items.find((i) => i.id === d.id);
+    if (d.resize) {
+      if (!item || (item.w === d.ox && item.h === d.oy)) return;
+      const b = this.board()!;
+      this.board.set({
+        ...b,
+        items: b.items.map((i) => (i.id === d.id ? { ...i, w: d.ox, h: d.oy } : i)),
+      });
+      this.edit({ op: 'resize', by: this.author(), id: item.id, w: item.w, h: item.h });
+      return;
+    }
+    if (!item || (item.x === d.ox && item.y === d.oy)) return;
+    // Back to where it started, then the move as one validated edit.
+    const b = this.board()!;
+    this.board.set({
+      ...b,
+      items: b.items.map((i) => (i.id === d.id ? { ...i, x: d.ox, y: d.oy } : i)),
+    });
+    this.edit({ op: 'move', by: this.author(), id: item.id, x: item.x, y: item.y });
+  }
+}
