@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "id": "B-054-T01",
+  "parent": "B-054",
+  "title": "Let a host draw bx-river's Zoom and Now in its own toolbar",
+  "goal": "Let a host draw bx-river's Zoom and Now in its own toolbar",
+  "status": "closed",
+  "acceptance": [
+    "A spec committed failing first: an input (tools: false) leaves the tools row out while [(zoom)] still drives the river, and the river says whether the now line is out of view (an output or model) and scrolls to it on a call, so a host can draw both in its own toolbar; the default river keeps its row; axe",
+    "2026-12-16, closed (derived closing, F-034-T02): #304 merged 2026-12-13, #376 merged 2026-12-15, and #439 merged 2026-12-16, on green CI; validation automated"
+  ],
+  "dependsOn": [],
+  "resources": [
+    "AGENTS.md"
+  ],
+  "capabilities": [
+    "bounded-edit"
+  ],
+  "privacy": "Neutral content only; no secrets, tokens or personal data in Git. Fixtures are invented.",
+  "validation": [
+    "The checks in AGENTS.md, \"Checks before you finish\"; CI"
+  ],
+  "escalation": [
+    "Material scope growth or effort increase goes to the owner before adoption"
+  ],
+  "effort": {
+    "size": "medium",
+    "estimate": "2 h agent",
+    "basis": "Estimated 2026-12-13 at agent speed. Not a measurement.",
+    "reviewed": "2026-12-13",
+    "agentHours": 0
+  },
+  "category": "code",
+  "prs": [
+    {
+      "pr": 304,
+      "note": "recorded"
+    },
+    {
+      "pr": 376,
+      "note": "implemented; started by a NERV API job, stewarded"
+    },
+    {
+      "pr": 439,
+      "note": "release 0.35.0"
+    }
+  ],
+  "areas": [
+    "library"
+  ]
+}
