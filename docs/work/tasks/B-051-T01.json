@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "id": "B-051-T01",
+  "parent": "B-051",
+  "title": "Split the 44-combination contrast test so CI stays under its timeout",
+  "goal": "Split the 44-combination contrast test so CI stays under its timeout",
+  "status": "closed",
+  "acceptance": [
+    "Measured first (the test's time per combination on CI, committed as evidence); then the combination test split or sharded so each part stays well under its timeout, with a test that fails when one part passes 50% of its budget; 20 CI runs green"
+  ],
+  "dependsOn": [],
+  "resources": [
+    "AGENTS.md"
+  ],
+  "capabilities": [
+    "bounded-edit"
+  ],
+  "privacy": "Neutral content only; no secrets, tokens or personal data in Git. Fixtures are invented.",
+  "validation": [
+    "The checks in AGENTS.md, \"Checks before you finish\"; CI"
+  ],
+  "escalation": [
+    "Material scope growth or effort increase goes to the owner before adoption"
+  ],
+  "effort": {
+    "size": "medium",
+    "estimate": "0 remaining",
+    "basis": "Estimated 2026-12-12 at agent speed. Not a measurement. Closed 2026-12-13 (health sweep): PRs #287, #289 merged with every check green; #289 landed as aff2dfa13, main CI run(s) 48995291110,48995290227 green; acceptance automated.",
+    "reviewed": "2026-12-12",
+    "agentHours": 0
+  },
+  "category": "code",
+  "prs": [
+    {
+      "pr": 287,
+      "note": "recorded, seen on #287"
+    },
+    {
+      "pr": 289,
+      "note": "batch 21"
+    }
+  ],
+  "areas": [
+    "maintenance"
+  ]
+}
