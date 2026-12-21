@@ -1,0 +1,420 @@
+/** Invented sample payloads for the catalogue, one set per theme section (and the variant preview) so every landmark name stays unique on the page. */
+export function samples(theme: string): { name: string; surface: unknown }[] {
+  return [
+    { name: 'Status: ok', surface: status('Nodo online', 'Last heartbeat 12 s ago.', 'ok') },
+    {
+      name: 'Status: waiting',
+      surface: status('Backup', 'Queued behind the nightly sync.', 'waiting'),
+    },
+    {
+      name: 'Status: error',
+      surface: status('Printer', 'No answer on the local network.', 'error'),
+    },
+    {
+      name: 'Notice: info',
+      surface: notice('Update', 'Version 0.1.0 is ready to install.', 'info'),
+    },
+    { name: 'Notice: warn', surface: notice('Storage', 'The disk is 92 % full.', 'warn') },
+    { name: 'Notice: success', surface: notice('Sync', 'All lists are up to date.', 'success') },
+    {
+      name: 'Checklist',
+      surface: {
+        version: 1,
+        component: 'nerv-checklist-card',
+        props: {
+          listId: `pack-${theme}`,
+          name: `Packing list (${theme})`,
+          items: [
+            { id: 'charger', text: 'Charger', done: true },
+            { id: 'goggles', text: 'Goggles', done: false },
+            { id: 'spare-props', text: 'Spare propellers', done: false },
+          ],
+        },
+      },
+    },
+    {
+      name: 'Recipe',
+      surface: {
+        version: 1,
+        component: 'nerv-recipe-card',
+        props: {
+          title: `Tomato soup (${theme})`,
+          category: 'Dinner',
+          body: '1. Soften an onion in olive oil.\n2. Add tomatoes and simmer for 20 minutes.\n3. Blend and season.',
+          working: 'Doubles well; freezes for a month.',
+        },
+      },
+    },
+    {
+      name: 'Image choice',
+      surface: {
+        version: 1,
+        component: 'nerv-image-choice-card',
+        props: {
+          title: `Recipe photo (${theme})`,
+          prompt: 'Choose one image for the recipe, or none.',
+          candidates: [
+            {
+              id: `soup-${theme}`,
+              imageUrl: placeholder('#b5651d'),
+              alt: 'A bowl of tomato soup',
+              author: 'A. Cook',
+              source: 'Openverse',
+              licence: 'CC0',
+              sourceUrl: 'https://openverse.test/photo/soup',
+            },
+            {
+              id: `basil-${theme}`,
+              imageUrl: placeholder('#3a7d44'),
+              alt: 'Fresh basil leaves',
+              author: 'B. Gardener',
+              source: 'Openverse',
+              licence: 'CC BY',
+              sourceUrl: 'https://openverse.test/photo/basil',
+            },
+            {
+              id: `tomato-${theme}`,
+              imageUrl: placeholder('#c0392b'),
+              alt: 'Ripe tomatoes on the vine',
+              author: 'Owner',
+              source: 'Chat',
+              licence: 'Owner photo',
+            },
+          ],
+          allowNone: true,
+        },
+      },
+    },
+    {
+      name: 'Runway',
+      surface: {
+        version: 1,
+        component: 'nerv-runway-card',
+        props: {
+          title: `Agent runway (${theme})`,
+          projects: [
+            {
+              name: 'Relay',
+              agentHours: 6.5,
+              atLeast: true,
+              blocks: [{ kind: 'owner', id: 'relay:F-002-T03' }],
+              unblockOwnerHours: 0.5,
+            },
+            {
+              name: 'Garden',
+              agentHours: 3,
+              atLeast: false,
+              blocks: [{ kind: 'cycle', id: 'garden:F-004' }],
+              unblockOwnerHours: null,
+            },
+          ],
+          idle: [{ name: 'Docs', reason: 'Every open step waits for the owner.' }],
+        },
+      },
+    },
+    {
+      name: 'Board',
+      surface: {
+        version: 1,
+        component: 'nerv-board-card',
+        props: {
+          title: `Release plan (${theme})`,
+          readOnly: false,
+          items: [
+            { id: 'week', kind: 'group', x: 0, y: 0, w: 380, h: 130, label: 'Week 1' },
+            {
+              id: 'draft',
+              kind: 'box',
+              x: 20,
+              y: 40,
+              w: 140,
+              h: 60,
+              label: 'Draft the relay',
+              group: 'week',
+              by: 'owner',
+            },
+            {
+              id: 'review',
+              kind: 'box',
+              x: 220,
+              y: 40,
+              w: 140,
+              h: 60,
+              label: 'Review',
+              group: 'week',
+            },
+            {
+              id: 'ask',
+              kind: 'note',
+              x: 20,
+              y: 170,
+              w: 180,
+              h: 70,
+              label: 'Ask about the antenna',
+              by: 'agent',
+            },
+          ],
+          links: [{ id: 'next', from: 'draft', to: 'review', label: 'then', by: 'agent' }],
+        },
+      },
+    },
+    {
+      name: 'Diagram board',
+      surface: {
+        version: 2,
+        component: 'nerv-board-card',
+        props: {
+          title: `Relay network (${theme})`,
+          readOnly: false,
+          items: [
+            { id: 'heading', kind: 'text', x: 0, y: 0, w: 220, h: 32, label: 'Relay network' },
+            {
+              id: 'hub',
+              kind: 'project',
+              x: 0,
+              y: 50,
+              w: 200,
+              h: 100,
+              label: 'Hub',
+              icon: '📡',
+              description: 'Collects the readings',
+            },
+            {
+              id: 'garden',
+              kind: 'project',
+              x: 260,
+              y: 50,
+              w: 200,
+              h: 100,
+              label: 'Garden',
+              icon: 'folder',
+              description: 'Waters the beds',
+            },
+            { id: 'spare', kind: 'box', x: 0, y: 190, w: 140, h: 60, label: 'Spare relay' },
+            { id: 'probe', kind: 'box', x: 200, y: 190, w: 140, h: 60, label: 'Soil probe' },
+            { id: 'weather', kind: 'ellipse', x: 400, y: 190, w: 120, h: 60, label: 'Weather' },
+            {
+              id: 'phase',
+              kind: 'line',
+              x: 0,
+              y: 290,
+              w: 520,
+              h: 0,
+              label: 'Phase 2 below',
+              style: 'dashed',
+            },
+          ],
+          links: [
+            {
+              id: 'feeds',
+              from: 'hub',
+              to: 'garden',
+              label: 'feeds',
+              style: 'dashed',
+              fromSide: 'e',
+              toSide: 'w',
+            },
+            { id: 'backup', from: 'spare', to: 'hub', style: 'dotted', toSide: 's' },
+            { id: 'reads', from: 'probe', to: 'hub', toSide: 's' },
+          ],
+        },
+      },
+    },
+    {
+      name: 'Form',
+      surface: {
+        version: 1,
+        component: 'nerv-form-card',
+        props: {
+          title: `Tank doses (${theme})`,
+          fields: [
+            {
+              kind: 'number',
+              id: 'grow',
+              label: 'Grow',
+              required: true,
+              unit: 'mL',
+              min: 0,
+              max: 50,
+            },
+            { kind: 'date', id: 'from', label: 'Starting', required: true, min: '2026-01-01' },
+            {
+              kind: 'text',
+              id: 'note',
+              label: 'Note',
+              required: false,
+              maxLength: 200,
+              hint: 'Optional',
+            },
+          ],
+        },
+      },
+    },
+    {
+      name: 'Choice',
+      surface: {
+        version: 1,
+        component: 'nerv-choice-card',
+        props: {
+          title: `Tonight's step (${theme})`,
+          prompt: 'Which step should run tonight?',
+          multiple: false,
+          allowOther: true,
+          options: [
+            { id: 'relay', label: 'Relay pairing', hint: '2 h agent' },
+            { id: 'garden', label: 'Garden sensors' },
+          ],
+        },
+      },
+    },
+    {
+      name: 'Order',
+      surface: {
+        version: 1,
+        component: 'nerv-order-card',
+        props: {
+          title: `Night queue (${theme})`,
+          prompt: 'Put tonight\u2019s steps in order',
+          items: [
+            { id: 'relay', label: 'Relay pairing', detail: '2 h agent' },
+            { id: 'garden', label: 'Garden sensors' },
+            { id: 'docs', label: 'Docs pass' },
+          ],
+        },
+      },
+    },
+    {
+      name: 'Proposal',
+      surface: {
+        version: 1,
+        component: 'nerv-proposal-card',
+        props: {
+          title: `Move Garden sensors first (${theme})`,
+          summary: 'The relay waits for hardware, so the sensors step can run tonight.',
+          diff: [
+            { kind: 'remove', text: '1. Relay pairing' },
+            { kind: 'add', text: '1. Garden sensors' },
+            { kind: 'same', text: '2. Docs pass' },
+          ],
+        },
+      },
+    },
+    {
+      name: 'Owner check',
+      surface: {
+        version: 1,
+        component: 'nerv-owner-check-card',
+        props: {
+          title: `Relay answers on the network (${theme})`,
+          commands: ['ping -c 1 relay.example.test', 'curl -s http://relay.example.test/health'],
+          expected: 'One reply, then {"ok":true}.',
+        },
+      },
+    },
+    {
+      name: 'List',
+      surface: {
+        version: 1,
+        component: 'nerv-list-card',
+        props: {
+          title: `Pack for Saturday (${theme})`,
+          rows: [
+            { id: 'b1', label: 'Battery 1', detail: '4S 1500 mAh, 16.8 V', status: 'ok' },
+            { id: 'b2', label: 'Battery 2', detail: 'Charging, 15.9 V', status: 'waiting' },
+            { id: 'b3', label: 'Battery 3', detail: 'Puffed: do not fly', status: 'error' },
+          ],
+        },
+      },
+    },
+    {
+      name: 'Rejected payload',
+      surface: { version: 1, component: 'nerv-iframe', props: { src: 'https://example.test' } },
+    },
+  ];
+}
+
+/** An invented inline SVG placeholder; the catalogue loads nothing from another origin. */
+export function placeholder(fill: string): string {
+  return (
+    'data:image/svg+xml,' +
+    encodeURIComponent(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 3"><rect width="4" height="3" fill="${fill}"/><circle cx="2" cy="1.5" r="0.8" fill="#ffffff" opacity="0.5"/></svg>`,
+    )
+  );
+}
+
+export function status(title: string, detail: string, status: 'ok' | 'waiting' | 'error'): unknown {
+  return { version: 1, component: 'nerv-status-card', props: { title, detail, status } };
+}
+
+function notice(topic: string, message: string, tone: 'info' | 'warn' | 'success'): unknown {
+  return { version: 1, component: 'nerv-notice-card', props: { topic, message, tone } };
+}
+
+/** F-043-T03: an invented wiring of a flight controller to a four-in-one ESC and a battery lead, for bx-wiring-board. */
+export function wiringSample(theme: string) {
+  const pad = (id: string, label: string, side: 'n' | 's' | 'e' | 'w') => ({ id, label, side });
+  return {
+    title: `Quad wiring (${theme})`,
+    readOnly: false,
+    items: [
+      {
+        id: 'fc',
+        kind: 'box' as const,
+        x: 0,
+        y: 0,
+        w: 160,
+        h: 140,
+        label: 'Flight controller',
+        pads: [
+          pad('m1', 'M1', 'e'),
+          pad('m2', 'M2', 'e'),
+          pad('gnd', 'GND', 'e'),
+          pad('vbat', 'VBAT', 's'),
+        ],
+      },
+      {
+        id: 'esc',
+        kind: 'box' as const,
+        x: 300,
+        y: 0,
+        w: 150,
+        h: 140,
+        label: 'ESC 4-in-1',
+        pads: [
+          pad('s1', 'S1', 'w'),
+          pad('s2', 'S2', 'w'),
+          pad('gnd', 'GND', 'w'),
+          pad('bplus', 'BAT+', 's'),
+          pad('bminus', 'BAT-', 's'),
+        ],
+      },
+      {
+        id: 'xt60',
+        kind: 'box' as const,
+        x: 160,
+        y: 240,
+        w: 120,
+        h: 60,
+        label: 'Battery lead',
+        pads: [pad('plus', '+', 'n'), pad('minus', '-', 'e')],
+      },
+      {
+        id: 'note',
+        kind: 'note' as const,
+        x: 480,
+        y: 200,
+        w: 160,
+        h: 70,
+        label: 'Invented sample',
+      },
+    ],
+    links: [
+      { id: 'w1', from: 'fc', to: 'esc', fromPad: 'm1', toPad: 's1' },
+      { id: 'w2', from: 'fc', to: 'esc', fromPad: 'm2', toPad: 's2' },
+      { id: 'w3', from: 'fc', to: 'esc', fromPad: 'gnd', toPad: 'gnd' },
+      { id: 'w4', from: 'xt60', to: 'esc', fromPad: 'plus', toPad: 'bplus', label: '5V' },
+      { id: 'w5', from: 'xt60', to: 'esc', fromPad: 'minus', toPad: 'bminus' },
+    ],
+  };
+}
