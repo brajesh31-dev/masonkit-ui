@@ -28,7 +28,7 @@ jobs:
       - uses: actions/configure-pages@v5
       - run: npm ci
       - run: npm run build -- --base-href /masonkit-ui/
-      - uses: actions/upload-pages-artifact@v3
+      - uses: actions/upload-pages-artifact@v5
         with:
           path: dist/catalogue/browser
       - uses: actions/deploy-pages@v4
